@@ -1,0 +1,8 @@
+flask
+flask-cors
+tensorflow
+pillow
+numpy
+werkzeug
+requests
+python-dotenv
