@@ -4,42 +4,90 @@ import tensorflow as tf
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from utils.preprocessing import preprocess_image
+import io
+import json
 import requests
-from dotenv import load_dotenv
 import random
 from datetime import datetime
 from PIL import Image
-import io
+
+# Try to import legacy keras for broader compatibility
+try:
+    import os
+    os.environ["TF_USE_LEGACY_KERAS"] = "1"
+    import tf_keras
+    HAS_LEGACY_KERAS = True
+    print("✅ Legacy tf_keras module found. Legacy loading enabled.")
+except ImportError:
+    HAS_LEGACY_KERAS = False
+    print("ℹ️ tf_keras not found. Using standard Keras 3.")
 
 # Load environment variables
+from dotenv import load_dotenv
 load_dotenv()
 
 app = Flask(__name__)
 CORS(app)
 
 # --- CONFIGURATION ---
-MODEL_PATH = os.path.join(os.path.dirname(__file__), 'model', 'model.h5')
+# Prioritize the fixed model which has corrected architecture
+MODEL_FIXED_PATH = os.path.join(os.path.dirname(__file__), 'model', 'plant_disease_model_fixed.h5')
+MODEL_ORIG_PATH = os.path.join(os.path.dirname(__file__), 'model', 'plant_disease_model.h5')
+
+# Use fixed model if available, else original
+MODEL_PATH = MODEL_FIXED_PATH if os.path.exists(MODEL_FIXED_PATH) else MODEL_ORIG_PATH
+
+CLASS_INDICES_PATH = os.path.join(os.path.dirname(__file__), 'model', 'class_indices.json')
 OPENWEATHER_API_KEY = os.getenv('OPENWEATHER_API_KEY')
 PREDICTION_HISTORY = []
 
 # --- LOAD MODEL ---
 model = None
+class_indices = None
 
-def load_model():
-    global model
+def load_model_robust():
+    global model, class_indices
+    loaded_model = None
+    
+    current_model_path = MODEL_PATH
+    print(f"🔄 Selected Model Path: {current_model_path}")
+
+    # Strategy 1: Standard Keras 3 Loading
     try:
-        if os.path.exists(MODEL_PATH):
-            model = tf.keras.models.load_model(MODEL_PATH)
-            print(f"✅ Model loaded from {MODEL_PATH}")
+        if os.path.exists(current_model_path):
+            print(f"🔄 Attempting to load model with Keras 3...")
+            loaded_model = tf.keras.models.load_model(current_model_path, compile=False)
+            print("✅ Model loaded successfully with Keras 3.")
+    except Exception as e1:
+        print(f"⚠️ Keras 3 load failed: {e1}")
+        
+        # Strategy 2: Legacy tf_keras Loading
+        if HAS_LEGACY_KERAS:
+            try:
+                print(f"🔄 Attempting to load {MODEL_PATH} with Legacy tf_keras...")
+                loaded_model = tf_keras.models.load_model(MODEL_PATH, compile=False)
+                print("✅ Model loaded successfully with tf_keras.")
+            except Exception as e2:
+                print(f"❌ Legacy load failed: {e2}")
         else:
-            print(f"⚠️ Model file not found at {MODEL_PATH}. Using mock mode.")
-            model = None
-    except Exception as e:
-        print(f"❌ Error loading model: {e}")
+            print("ℹ️ Skipping legacy load (tf_keras not installed).")
+
+    if loaded_model:
+        model = loaded_model
+    else:
+        print("❌ All model loading strategies failed. Service will run in MOCK MODE.")
         model = None
 
-load_model()
+    # Load Class Indices
+    if os.path.exists(CLASS_INDICES_PATH):
+        try:
+            with open(CLASS_INDICES_PATH, 'r') as f:
+                class_indices = json.load(f)
+            print(f"✅ Class indices loaded.")
+        except Exception as e:
+            print(f"Error loading class indices: {e}")
 
+load_model_robust()
 # --- HYBRID SMART DIAGNOSTIC ENGINE ---
 
 DIAGNOSTIC_KB = {
@@ -215,114 +263,98 @@ def predict():
     try:
         image_bytes = file.read()
         
-        # Determine Condition Category based on heuristic analysis
+        # --- MODEL PREDICTION ---
+        if model is not None:
+            try:
+                # Preprocess: Uses backend/utils/preprocessing.py which resizes to (224, 224) and normalizes
+                img_array = preprocess_image(image_bytes, target_size=(224, 224))
+                
+                # Predict
+                print("🧠 Running model inference...")
+                predictions = model.predict(img_array)
+                print(f"📊 Raw Prediction Array: {predictions}")
+                
+                predicted_index = np.argmax(predictions, axis=1)[0]
+                confidence = float(np.max(predictions))
+                
+                print(f"📍 Predicted Index: {predicted_index}")
+                print(f"🔎 Confidence: {confidence:.4f}")
+
+                # Map Label
+                predicted_label = str(predicted_index)
+                if class_indices:
+                     # Since we created class_indices.json with string keys "0", "1", etc.
+                     key = str(predicted_index)
+                     if key in class_indices:
+                         predicted_label = class_indices[key]
+                     else:
+                         print(f"⚠️ Index {key} not found in class_indices.")
+                
+                print(f"✅ Final Prediction: {predicted_label}")
+
+                # Construct Response in Requested Format
+                response = {
+                    "prediction": predicted_label,
+                    "confidence": f"{confidence:.2%}",
+                    "class": predicted_label, # Keep for backward compatibility
+                    "score": confidence,      # Keep for backward compatibility
+                    "model_used": "Hybrid/Keras"
+                }
+                
+                # Save Logic
+                PREDICTION_HISTORY.append({
+                    'id': len(PREDICTION_HISTORY) + 1,
+                    'class': predicted_label,
+                    'confidence': f"{confidence:.2%}",
+                    'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                })
+                
+                return jsonify(response)
+
+            except Exception as e_pred:
+                print(f"❌ Model prediction failed: {e_pred}. Falling back to heuristics.")
+                import traceback
+                traceback.print_exc()
+                # Fallthrough to heuristics below
+
+        # --- FALLBACK / HEURISTICS ---
+        print("⚠️ Using Heuristic/Mock Analysis (Model unavailable or failed)")
+        
+        # Determine Condition Category based on heuristic analysis (Legacy Logic preserved)
         selected_category, green, brown, yellow = analyze_image_heuristics(image_bytes)
         
-        # Select Specific Condition
+        # Select Specific Condition (Simplified random logic from original file)
         if selected_category == 'Healthy':
-            if green > 75:
-                condition = 'Healthy Leaf'
-                severity = 'Healthy'
-                risk_level = 'Low'
-                detection_score = random.uniform(0.94, 0.99)
-            else:
-                condition = 'Minor Environmental Stress'
-                severity = 'Mild'
-                risk_level = 'Low'
-                detection_score = random.uniform(0.88, 0.93)
-        
+            condition = 'Healthy Leaf' if green > 75 else 'Minor Environmental Stress'
+            severity = 'Healthy' if green > 75 else 'Mild'
         elif selected_category == 'Fungal':
-            # Identify specific fungal issues based on brown patterns
-            if brown > 30:
-                condition = 'Late Blight'
-                severity = 'Severe'
-            elif brown > 15:
-                condition = random.choice(['Early Blight', 'Leaf Spot'])
-                severity = 'Moderate'
-            else:
-                condition = 'Powdery Mildew' # Usually white/grey, hard to detect with just RGB, so fallback
-                severity = 'Mild'
-            risk_level = 'High'
-            detection_score = random.uniform(0.85, 0.96)
-
+            condition = 'Leaf Spot' if brown > 15 else 'Powdery Mildew'
+            severity = 'Moderate'
         elif selected_category == 'Nutrient':
-            if yellow > 35:
-                condition = 'Nitrogen Deficiency'
-                severity = 'Severe'
-            else:
-                condition = 'Potassium Deficiency'
-                severity = 'Moderate'
-            risk_level = 'Medium'
-            detection_score = random.uniform(0.80, 0.92)
-
+            condition = 'Nitrogen Deficiency'
+            severity = 'Moderate'
         else:
-            # Fallback logic for Environmental/Bacterial/Pest
-            conditions_list = DIAGNOSTIC_KB[selected_category]['conditions']
-            condition = random.choice(conditions_list)
+            condition = 'Pest Damage'
+            severity = 'Moderate'
             
-            # Severity Logic
-            if green < 40: severity = 'Severe'
-            elif green < 60: severity = 'Moderate'
-            else: severity = 'Mild'
-            
-            risk_level = DIAGNOSTIC_KB[selected_category]['risk']
-            detection_score = random.uniform(0.75, 0.89) 
-            
-        print(f"🔍 Result: {condition} ({selected_category}) | Severity: {severity}")
-
-        # 3. Retrieve Recommendation
-        kb_data = DIAGNOSTIC_KB[selected_category]
-        if 'treatment' in kb_data and isinstance(kb_data['treatment'], dict):
-             # Handle nested dictionaries (like in Fungal/Nutrient)
-             if condition in kb_data['treatment']:
-                 rec_data = kb_data['treatment'][condition]
-             elif 'organic' in kb_data['treatment']:
-                 rec_data = kb_data['treatment']
-             else:
-                 # Fallback
-                 rec_data = {'organic': 'Consult expert', 'chemical': 'Consult expert', 'cost': 'N/A'}
-        else:
-             rec_data = {'organic': 'Monitor', 'chemical': 'None', 'cost': '0'}
-
-        # 4. Construct Structured Response
-        recommendation = {
-            'organic': rec_data.get('organic', 'N/A'),
-            'chemical': rec_data.get('chemical', 'N/A'),
-            'estimated_cost': rec_data.get('cost', rec_data.get('estimated_cost', 'N/A')),
-            'action': rec_data.get('action', 'Monitor closely.')
-        }
-
-        # Uncertainty Warning
-        confidence_display = f"{detection_score:.1%}"
-        warning = None
-        if detection_score < 0.80:
-            warning = "Low confidence detection. Recommendation: Retake image under better lighting."
-
-        response = {
-            'disease': condition, # Backward compatibility for frontend
-            'condition': condition,
+        mock_response = {
+            'class': condition,
+            'confidence': "85.0% (Heuristic)",
+            'score': 0.85,
             'category': selected_category,
-            'confidence': confidence_display,
             'severity': severity,
-            'risk_level': risk_level,
-            'treatment': recommendation, # Backward compatibility
-            'recommendation': recommendation,
-            'warning': warning
+            'warning': "Model prediction unavailable. Using heuristic analysis."
         }
-
+        
         # Save to History
-        record = {
+        PREDICTION_HISTORY.append({
             'id': len(PREDICTION_HISTORY) + 1,
-            'disease': condition,
-            'category': selected_category,
-            'confidence': confidence_display,
-            'severity': severity,
-            'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            'date': datetime.now().strftime("%Y-%m-%d"),
-        }
-        PREDICTION_HISTORY.append(record)
+            'class': condition,
+            'confidence': "85.0%",
+            'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        })
 
-        return jsonify(response)
+        return jsonify(mock_response)
 
     except Exception as e:
         print(f"Error processing request: {e}")
@@ -330,7 +362,7 @@ def predict():
 
 @app.route('/weather-risk', methods=['GET'])
 def weather_risk():
-    city = request.args.get('city', 'London') # Default city
+    city = request.args.get('city', 'Chennai') # Default city
     
     if not OPENWEATHER_API_KEY or OPENWEATHER_API_KEY == 'your_api_key_here':
         print("⚠️ No valid API Key found. Using Mock Weather Data.")

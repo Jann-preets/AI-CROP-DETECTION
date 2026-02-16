@@ -7,7 +7,7 @@ const DiseaseDetection = () => {
     const [weather, setWeather] = useState(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
-    const [city, setCity] = useState('New York'); // Default city for demo
+    const [city, setCity] = useState('Chennai'); // Default city for demo
 
     const handleFileChange = (e) => {
         const selectedFile = e.target.files[0];
@@ -45,6 +45,9 @@ const DiseaseDetection = () => {
 
             const predictData = await predictRes.json();
             const weatherData = await weatherRes.json();
+
+            console.log("Prediction Result:", predictData);
+            console.log("Weather Result:", weatherData);
 
             // Initial artificial delay for scanning animation
             setTimeout(() => {
@@ -369,13 +372,15 @@ const DiseaseDetection = () => {
                         <div style={styles.resultColumn} className="fade-in">
 
                             {/* 1. DIAGNOSTIC RESULT */}
+                            {/* 1. DIAGNOSTIC RESULT */}
                             {result && (
                                 <div style={styles.resultCard}>
                                     <h3 style={{ ...styles.resultTitle, borderColor: '#10b981' }}>Diagnostics Report</h3>
 
                                     <div style={styles.resultItem}>
                                         <span style={styles.label}>Identified Condition</span>
-                                        <div style={styles.value}>{result.disease}</div>
+                                        {/* Fallback to 'class' if 'disease' is missing from new API */}
+                                        <div style={styles.value}>{result.disease || result.class || "Unknown Condition"}</div>
                                     </div>
 
                                     <div style={{ display: 'flex', gap: '20px', marginBottom: '1.2rem' }}>
@@ -389,14 +394,14 @@ const DiseaseDetection = () => {
                                             <span style={styles.label}>Severity</span>
                                             <div style={{
                                                 ...styles.confidenceBadge,
-                                                background: result.severity === 'Severe' ? 'rgba(239, 68, 68, 0.2)' :
-                                                    result.severity === 'Moderate' ? 'rgba(245, 158, 11, 0.2)' :
+                                                background: (result.severity === 'Severe') ? 'rgba(239, 68, 68, 0.2)' :
+                                                    (result.severity === 'Moderate') ? 'rgba(245, 158, 11, 0.2)' :
                                                         'rgba(16, 185, 129, 0.2)',
-                                                color: result.severity === 'Severe' ? '#fca5a5' :
-                                                    result.severity === 'Moderate' ? '#fcd34d' :
+                                                color: (result.severity === 'Severe') ? '#fca5a5' :
+                                                    (result.severity === 'Moderate') ? '#fcd34d' :
                                                         '#34d399'
                                             }}>
-                                                {result.severity}
+                                                {result.severity || "Unknown"}
                                             </div>
                                         </div>
                                     </div>
@@ -410,23 +415,34 @@ const DiseaseDetection = () => {
                                     <div style={styles.resultItem}>
                                         <span style={styles.label}>Treatment Plan</span>
 
-                                        {/* Organic Treatment */}
-                                        <div style={{ ...styles.treatmentBox, borderLeftColor: '#34d399' }}>
-                                            <span style={{ display: 'block', color: '#6ee7b7', fontSize: '0.8rem', fontWeight: 'bold', marginBottom: '5px' }}>ORGANIC REMEDY</span>
-                                            {result.treatment.organic}
-                                        </div>
+                                        {/* Graceful fallback if treatment data is missing */}
+                                        {result.treatment ? (
+                                            <>
+                                                {/* Organic Treatment */}
+                                                <div style={{ ...styles.treatmentBox, borderLeftColor: '#34d399' }}>
+                                                    <span style={{ display: 'block', color: '#6ee7b7', fontSize: '0.8rem', fontWeight: 'bold', marginBottom: '5px' }}>ORGANIC REMEDY</span>
+                                                    {result.treatment.organic || "No organic remedy data available."}
+                                                </div>
 
-                                        {/* Chemical Treatment */}
-                                        <div style={{ ...styles.treatmentBox, marginTop: '10px', borderLeftColor: '#f472b6' }}>
-                                            <span style={{ display: 'block', color: '#f9a8d4', fontSize: '0.8rem', fontWeight: 'bold', marginBottom: '5px' }}>CHEMICAL SOLUTION</span>
-                                            {result.treatment.chemical}
-                                        </div>
+                                                {/* Chemical Treatment */}
+                                                <div style={{ ...styles.treatmentBox, marginTop: '10px', borderLeftColor: '#f472b6' }}>
+                                                    <span style={{ display: 'block', color: '#f9a8d4', fontSize: '0.8rem', fontWeight: 'bold', marginBottom: '5px' }}>CHEMICAL SOLUTION</span>
+                                                    {result.treatment.chemical || "No chemical solution data available."}
+                                                </div>
 
-                                        {/* Estimated Cost */}
-                                        <div style={{ marginTop: '15px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(255,255,255,0.1)', padding: '10px 15px', borderRadius: '8px' }}>
-                                            <span style={{ color: '#94a3b8', fontSize: '0.9rem' }}>Est. Cost</span>
-                                            <span style={{ color: '#fbbf24', fontWeight: 'bold', fontSize: '1.1rem' }}>{result.treatment.estimated_cost}</span>
-                                        </div>
+                                                {/* Estimated Cost */}
+                                                <div style={{ marginTop: '15px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(255,255,255,0.1)', padding: '10px 15px', borderRadius: '8px' }}>
+                                                    <span style={{ color: '#94a3b8', fontSize: '0.9rem' }}>Est. Cost</span>
+                                                    <span style={{ color: '#fbbf24', fontWeight: 'bold', fontSize: '1.1rem' }}>{result.treatment.estimated_cost || "N/A"}</span>
+                                                </div>
+                                            </>
+                                        ) : (
+                                            <div style={{ ...styles.treatmentBox, borderLeftColor: '#cbd5e1' }}>
+                                                <span style={{ display: 'block', color: '#cbd5e1', fontSize: '0.9rem' }}>
+                                                    No specific treatment plan available for this classification.
+                                                </span>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             )}
